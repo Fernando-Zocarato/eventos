@@ -1,0 +1,6 @@
+{
+  // Publica somente a demonstração estática (dist/) no Cloudflare Pages.
+  "name": "conecta-eventos",
+  "pages_build_output_dir": "dist",
+  "compatibility_date": "2026-12-01"
+}

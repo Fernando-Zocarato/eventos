@@ -10,6 +10,6 @@ export function eventImage(event: Pick<Event, "title" | "category">): string {
         return "/images/community.jpg";
     if (event.category === "Negócios") return "/images/business.jpg";
     if (event.category === "Design" || title.includes("design"))
-        return "/images/design.jpg";
-    return "/images/creativity.jpg";
+        return "/images/creativity.jpg";
+    return "/images/design.jpg";
 }

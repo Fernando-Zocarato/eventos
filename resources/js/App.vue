@@ -1,8 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from "vue";
 import {
-  ArrowUpRight,
-  ArrowRight,
   Search,
   MapPin,
   Plus,
@@ -16,15 +14,12 @@ import {
   ChevronRight,
   LoaderCircle,
   LayoutDashboard,
-  Compass,
   Menu,
   Copy,
   CheckCircle2,
-  Sparkles,
   UserRound,
   Heart,
   Link as LinkIcon,
-  ChevronDown,
   ArrowLeft,
   Mail,
   LockKeyhole,
@@ -32,13 +27,13 @@ import {
   EyeOff,
   ExternalLink,
   Pencil,
-  TicketCheck,
 } from "lucide-vue-next";
 import QRCode from "qrcode";
 import { api, setToken } from "./api";
 import type { Event, User, Ticket, Page, Status } from "./types";
 import EventCard from "./components/EventCard.vue";
 import { eventImage, heroImage } from "./media";
+import BrandMark from "./components/BrandMark.vue";
 import DialogSurface from "./components/DialogSurface.vue";
 import SearchSelect from "./components/SearchSelect.vue";
 const user = ref<User | null>(null),
@@ -110,11 +105,31 @@ const stats = computed(() => ({
   registrations: mine.value.reduce((n, e) => n + e.registrations_count, 0),
   published: mine.value.filter((e) => e.status === "published").length,
 }));
-const registered = computed(
-  () =>
-    selected.value &&
-    tickets.value.some((t) => t.event.id === selected.value?.id),
+const registered = computed(() =>
+  tickets.value.find((t) => t.event.id === selected.value?.id),
 );
+const availability = computed(() => {
+  const event = selected.value;
+  if (!event) return { label: "", tone: "" };
+  const left = event.capacity - event.registrations_count;
+  if (event.status === "draft") return { label: "Rascunho", tone: "draft" };
+  if (event.status === "cancelled")
+    return { label: "Evento cancelado", tone: "cancelled" };
+  if (registered.value)
+    return { label: "Inscrição confirmada", tone: "published" };
+  if (new Date(event.starts_at) <= new Date())
+    return { label: "Inscrições encerradas", tone: "" };
+  if (left <= 0) return { label: "Vagas esgotadas", tone: "" };
+  if (left / event.capacity <= 0.2)
+    return {
+      label: left === 1 ? "Resta 1 vaga" : `Restam ${left} vagas`,
+      tone: "draft",
+    };
+  return { label: "Inscrições abertas", tone: "published" };
+});
+const detailTitle = ref<HTMLElement | null>(null);
+let returnTo: { scroll: number; id: number } | null = null;
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 const ticketTab = ref("upcoming"),
   panelTab = ref("overview"),
   panelQuery = ref(""),
@@ -132,6 +147,7 @@ const visibleEvents = computed(() =>
     ? events.value.filter((e) => saved.value.includes(e.id))
     : events.value,
 );
+watch(onlySaved, () => search());
 const visibleMine = computed(() =>
   mine.value.filter(
     (e) =>
@@ -205,6 +221,7 @@ async function loadEvents() {
       city: city.value,
       page: String(page.value),
     });
+    if (onlySaved.value) search.set("ids", saved.value.join(",") || "0");
     if (category.value !== "Todos") search.set("category", category.value);
     const data = await api<Page<Event>>(`events?${search}`);
     if (id === requestId) {
@@ -273,8 +290,12 @@ function changePage(n: number) {
 }
 async function openEvent(event: Event) {
   modalError.value = "";
+  if (!selected.value && view.value === "explorar")
+    returnTo = { scroll: window.scrollY, id: event.id };
   selected.value = event;
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  await nextTick();
+  window.scrollTo({ top: 0, behavior: "instant" });
+  detailTitle.value?.focus({ preventScroll: true });
   window.location.hash = `evento/${event.id}`;
   try {
     selected.value = await api<Event>(`events/${event.id}`);
@@ -285,7 +306,14 @@ async function openEvent(event: Event) {
 function closeDetail() {
   selected.value = null;
   window.location.hash = view.value;
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  const target = returnTo;
+  returnTo = null;
+  nextTick(() => {
+    window.scrollTo({ top: target?.scroll ?? 0, behavior: "instant" });
+    document
+      .querySelector<HTMLElement>(`[data-event="${target?.id}"] .card-info`)
+      ?.focus({ preventScroll: true });
+  });
 }
 async function enterDemo() {
   authForm.value = {
@@ -353,7 +381,7 @@ async function register() {
       await loadPersonal();
       await loadEvents();
       await showTicket(tickets.value.find((t) => t.id === result.id) ?? result);
-      notice.value = "Inscrição confirmada. Seu próximo encontro está marcado!";
+      notice.value = "Inscrição confirmada.";
     } catch (e) {
       modalError.value = message(e);
     } finally {
@@ -369,7 +397,7 @@ async function showTicket(value: Ticket) {
     qr.value = await QRCode.toDataURL(value.code, {
       width: 240,
       margin: 2,
-      color: { dark: "#19172c", light: "#ffffff" },
+      color: { dark: "#17151f", light: "#ffffff" },
     });
   } catch (e) {
     modalError.value = message(e);
@@ -444,7 +472,7 @@ async function saveEvent() {
     editing.value = false;
     notice.value = editingId.value
       ? "Evento atualizado."
-      : "Seu evento foi criado!";
+      : "Evento criado.";
     await navigate("painel");
     await loadEvents();
   } catch (e) {
@@ -504,6 +532,12 @@ const date = (value: string) =>
     month: "long",
     year: "numeric",
   });
+const dayOf = (value: string) =>
+  new Date(value).toLocaleDateString("pt-BR", { day: "2-digit" });
+const monthOf = (value: string) =>
+  new Date(value)
+    .toLocaleDateString("pt-BR", { month: "short" })
+    .replace(".", "");
 const time = (value: string) =>
   new Date(value).toLocaleTimeString("pt-BR", {
     hour: "2-digit",
@@ -513,7 +547,15 @@ const status = (value: Status) =>
   ({ draft: "Rascunho", published: "Publicado", cancelled: "Cancelado" })[
     value
   ];
+watch([selected, view, auth], () => {
+  const page = auth.value
+    ? "Conta"
+    : (selected.value?.title ??
+      { painel: "Painel", ingressos: "Meus ingressos" }[view.value]);
+  document.title = page ? `${page} | Conecta` : "Conecta | Eventos gratuitos";
+});
 function onKey(event: KeyboardEvent) {
+  if (event.key === "Escape") mobileNav.value = false;
   if (event.key === "Escape" && !busy.value) {
     if (auth.value) {
       auth.value = null;
@@ -566,6 +608,9 @@ onUnmounted(() => {
       },
     ]"
   >
+    <div v-if="isDemo" class="demo-indicator">
+      <span></span>Demonstração com dados fictícios
+    </div>
     <header
       v-if="!(view === 'painel' && user && !auth && !selected) && !auth"
       class="header"
@@ -576,10 +621,7 @@ onUnmounted(() => {
           class="brand"
           aria-label="Conecta início"
           @click.prevent="navigate('explorar')"
-          ><span class="brand-icon"><Sparkles :size="19" /></span>conecta<span
-            class="brand-dot"
-            >.</span
-          ></a
+          ><BrandMark />conecta</a
         >
         <nav :class="{ mobile: mobileNav }" aria-label="Navegação principal">
           <a
@@ -603,7 +645,7 @@ onUnmounted(() => {
           <template v-if="!user"
             ><button class="text-button login-nav" @click="showAuth('login')">
               Entrar</button
-            ><button class="btn btn-dark" @click="showAuth('register')">
+            ><button class="btn btn-ink" @click="showAuth('register')">
               <UserRound :size="16" />Criar conta
             </button></template
           ><template v-else
@@ -620,7 +662,7 @@ onUnmounted(() => {
           ><button
             class="icon-button hamburger"
             :aria-expanded="mobileNav"
-            aria-label="Abrir navegação"
+            :aria-label="mobileNav ? 'Fechar navegação' : 'Abrir navegação'"
             @click="mobileNav = !mobileNav"
           >
             <Menu />
@@ -628,9 +670,6 @@ onUnmounted(() => {
         </div>
       </div>
     </header>
-    <div v-if="isDemo" class="demo-indicator">
-      <span></span>Prévia interativa · dados fictícios salvos neste navegador
-    </div>
     <div v-if="error" class="container">
       <div role="alert" class="global-error">
         {{ error }}<button @click="loadEvents">Tentar novamente</button>
@@ -646,10 +685,7 @@ onUnmounted(() => {
             afterAuth = null;
             navigate('explorar');
           "
-          ><span class="brand-icon"><Sparkles :size="20" /></span>conecta<span
-            class="brand-dot"
-            >.</span
-          ></a
+          ><BrandMark />conecta</a
         ><button
           class="back-link"
           @click="
@@ -660,24 +696,24 @@ onUnmounted(() => {
           <ArrowLeft :size="16" />Voltar
         </button>
         <div class="auth-content">
-          <span class="eyebrow">SEU PRÓXIMO ENCONTRO COMEÇA AQUI</span>
+          
           <h1>
             {{
               auth === "login"
-                ? "Bem-vindo de volta."
-                : "Tudo começa com uma conexão."
+                ? "Entrar na Conecta"
+                : "Criar conta"
             }}
           </h1>
           <p>
             {{
               auth === "login"
                 ? "Acesse sua conta para gerenciar seus eventos e ingressos."
-                : "Crie sua conta gratuita e descubra o que acontece ao seu redor."
+                : "A conta é gratuita e serve para se inscrever e para organizar eventos."
             }}
           </p>
           <form @submit.prevent="submitAuth">
             <label v-if="auth === 'register'"
-              >SEU NOME
+              >Seu nome
               <div class="input-icon">
                 <UserRound :size="18" /><input
                   v-model="authForm.name"
@@ -687,7 +723,7 @@ onUnmounted(() => {
                   placeholder="Como podemos te chamar?"
                 /></div></label
             ><label
-              >E-MAIL
+              >E-mail
               <div class="input-icon">
                 <Mail :size="18" /><input
                   v-model="authForm.email"
@@ -697,7 +733,7 @@ onUnmounted(() => {
                   placeholder="voce@exemplo.com"
                 /></div></label
             ><label
-              >SENHA
+              >Senha
               <div class="input-icon">
                 <LockKeyhole :size="18" /><input
                   v-model="authForm.password"
@@ -720,7 +756,7 @@ onUnmounted(() => {
                   />
                 </button></div></label
             ><label v-if="auth === 'register'"
-              >CONFIRME SUA SENHA<input
+              >Confirme sua senha<input
                 v-model="authForm.password_confirmation"
                 type="password"
                 required
@@ -736,13 +772,13 @@ onUnmounted(() => {
               caracteres. Não use sua senha real.
             </p>
             <button
-              class="btn btn-purple full"
+              class="btn btn-primary full"
               type="submit"
               :disabled="busy || !ready"
             >
               <LoaderCircle v-if="busy" class="spin" :size="18" />{{
-                auth === "login" ? "Entrar na Conecta" : "Criar minha conta"
-              }}<ArrowRight :size="18" />
+                auth === "login" ? "Entrar" : "Criar conta"
+              }}
             </button>
           </form>
           <button
@@ -752,13 +788,13 @@ onUnmounted(() => {
             @click="enterDemo"
             :disabled="busy"
           >
-            Explorar demonstração<ArrowUpRight :size="17" />
+            Explorar demonstração
           </button>
           <p class="auth-switch">
             {{
               auth === "login"
                 ? "Não tem uma conta?"
-                : "Já faz parte da comunidade?"
+                : "Já tem uma conta?"
             }}<button
               @click="
                 auth = auth === 'login' ? 'register' : 'login';
@@ -766,19 +802,19 @@ onUnmounted(() => {
               "
               :disabled="busy"
             >
-              {{ auth === "login" ? "Cadastre-se grátis" : "Entre aqui" }}
+              {{ auth === "login" ? "Cadastre-se grátis" : "Entrar" }}
             </button>
           </p>
         </div>
-        <small class="auth-note">Pessoas reais. Experiências que ficam.</small>
+        
       </section>
       <aside class="auth-art">
         <img :src="heroImage" alt="Pessoas reunidas em um evento ao vivo" />
         <div class="auth-art-overlay">
-          <span class="auth-asterisk">✳</span>
-          <h2>Menos scroll.<br />Mais histórias.</h2>
-          <p>Seu próximo encontro pode mudar a forma como você vê o mundo.</p>
-          <span class="auth-art-caption">CONECTA · FEITO PARA APROXIMAR</span>
+          
+          <h2>Seu ingresso fica aqui.</h2>
+          <p>Inscrição, QR code e histórico dos eventos em uma conta só.</p>
+          
         </div>
       </aside>
     </main>
@@ -794,33 +830,26 @@ onUnmounted(() => {
               ><i></i>{{ selected.category }}</span
             >
           </div>
-          <h1>{{ selected.title }}</h1>
+          <h1 ref="detailTitle" tabindex="-1">{{ selected.title }}</h1>
           <div class="organizer-meta">
             <span class="avatar">{{ selected.user?.name[0] ?? "C" }}</span
             ><span
-              ><small>ORGANIZADO POR</small
+              ><small>Organizado por</small
               ><strong>{{ selected.user?.name ?? "Organizador" }}</strong></span
-            ><span class="meta-divider"></span><Users :size="21" /><span
-              ><small>CAPACIDADE</small
-              ><strong>{{ selected.capacity }} pessoas</strong></span
             >
           </div>
-          <section class="about-event">
-            <h2>Sobre o evento</h2>
-            <p>{{ selected.description }}</p>
-          </section>
         </article>
         <aside class="detail-sidebar">
           <section class="booking-card">
             <div class="booking-top">
-              <span class="eyebrow">INSCRIÇÕES ABERTAS</span
-              ><span
-                v-if="selected.capacity - selected.registrations_count < 20"
-                class="status draft"
-                >Últimas vagas</span
-              >
+              <div class="booking-date">
+                <strong>{{ dayOf(selected.starts_at) }}</strong
+                ><span>{{ monthOf(selected.starts_at) }}</span>
+              </div>
+              <span :class="['status', availability.tone]">{{
+                availability.label
+              }}</span>
             </div>
-            <h2>Grátis<span class="lime-dot">.</span></h2>
             <div class="event-facts">
               <div>
                 <span class="fact-icon"><CalendarDays :size="21" /></span
@@ -861,7 +890,7 @@ onUnmounted(() => {
                       )
                     }}
                     lugares disponíveis</strong
-                  ><small>Encontre sua comunidade</small></span
+                  ><small>de {{ selected.capacity }} no total</small></span
                 >
               </div>
             </div>
@@ -870,83 +899,69 @@ onUnmounted(() => {
             </p>
             <button
               v-if="selected.user_id === user?.id"
-              class="btn btn-purple full"
+              class="btn btn-primary full"
               @click="edit(selected)"
             >
               Editar meu evento<Pencil :size="16" /></button
             ><button
+              v-else-if="registered"
+              class="btn btn-primary full"
+              @click="showTicket(registered)"
+            >
+              Ver meu ingresso</button
+            ><button
               v-else
-              class="btn btn-purple full"
+              class="btn btn-primary full"
               @click="register"
               :disabled="
                 busy ||
-                !!registered ||
                 selected.registrations_count >= selected.capacity ||
                 selected.status !== 'published' ||
                 new Date(selected.starts_at) <= new Date()
               "
             >
               <LoaderCircle v-if="busy" class="spin" :size="17" />{{
-                registered
-                  ? "Você já está inscrito"
-                  : selected.status === "cancelled"
+                selected.status === "cancelled"
                     ? "Evento cancelado"
                     : new Date(selected.starts_at) <= new Date()
                       ? "Inscrições encerradas"
                       : selected.registrations_count >= selected.capacity
                         ? "Vagas esgotadas"
                         : "Garantir meu lugar"
-              }}<ArrowUpRight :size="18" />
+              }}
             </button>
             <p class="booking-note">
               Inscrição gratuita. Seu ingresso fica disponível em “Meus
               ingressos”.
             </p>
           </section>
-          <section class="share-card">
-            <h3>Coisas boas ficam melhores juntas.</h3>
-            <p>Chame alguém para viver essa experiência.</p>
+          <section v-if="selected.status === 'published'" class="share-card">
+            <h3>Vai com alguém?</h3>
+            <p>Envie o link do evento.</p>
             <button class="btn btn-outline" @click="shareEvent(selected)">
               <LinkIcon :size="16" />Copiar link do evento
             </button>
           </section>
         </aside>
+          <section class="about-event">
+            <h2>Sobre o evento</h2>
+            <p>{{ selected.description }}</p>
+          </section>
       </div>
     </main>
     <main v-else-if="view === 'explorar'">
-      <section class="hero container" id="inicio">
-        <div class="hero-layout">
-          <div class="hero-copy">
-            <span class="eyebrow hero-eyebrow"
-              ><span class="live-dot"></span>ENCONTROS QUE FAZEM SENTIDO</span
-            >
-            <h1>
-              Boas<br />conexões<br /><em>começam</em> ao<br />vivo<span
-                class="lime-dot"
-                >.</span
-              >
-            </h1>
-            <p>
-              Descubra experiências, pessoas e ideias que<br
-                class="desktop-break"
-              />
-              tornam seus dias mais interessantes.
-            </p>
-          </div>
-          <div class="hero-photo">
-            <img
-              :src="heroImage"
-              alt="Pessoas aproveitando um show"
-              width="900"
-              height="640"
-            />
-            <div class="photo-label">
-              <Sparkles :size="19" /><span
-                ><strong>Gente que se encontra.</strong
-                ><small>Histórias que ficam.</small></span
-              >
-            </div>
-          </div>
+      <section class="hero" id="inicio">
+        <img
+          class="hero-photo"
+          :src="heroImage"
+          alt=""
+          width="1200"
+          height="800"
+          fetchpriority="high"
+        />
+        <div class="hero-copy">
+          <h1>Boas conexões começam ao vivo</h1>
+          <p>Encontre eventos gratuitos na sua cidade e garanta seu lugar.</p>
         </div>
         <form
           class="search-bar"
@@ -959,7 +974,7 @@ onUnmounted(() => {
             ><Search :size="20" /><input
               v-model="query"
               aria-label="Buscar eventos"
-              placeholder="O que você quer viver?"
+              placeholder="Nome ou assunto do evento"
               maxlength="100"
           /></label>
           <SearchSelect
@@ -969,30 +984,17 @@ onUnmounted(() => {
               { value: '', label: 'Todas as cidades' },
               ...cities.map((c) => ({ value: c, label: c })),
             ]"
-            ><MapPin :size="18"
+            ><MapPin :size="20"
           /></SearchSelect>
-          <SearchSelect
-            v-model="category"
-            label="Categoria"
-            :options="[
-              { value: 'Todos', label: 'Todas as categorias' },
-              ...categories.slice(1).map((c) => ({ value: c, label: c })),
-            ]"
-            ><Compass :size="18"
-          /></SearchSelect>
-          <button class="btn btn-purple" type="submit">
-            Buscar eventos<ArrowUpRight :size="17" />
-          </button>
+          <button class="btn btn-primary" type="submit">Buscar eventos</button>
         </form>
       </section>
       <section class="discovery container" id="agenda">
         <div class="section-header">
-          <div>
-            <span class="eyebrow">PARA VOCÊ</span>
-            <h2>Acontece por perto<span class="lime-dot">.</span></h2>
-          </div>
+          <h2>Próximos eventos</h2>
           <button
             class="all-events"
+            v-if="query || city || category !== 'Todos' || onlySaved"
             @click="
               query = '';
               city = '';
@@ -1001,7 +1003,7 @@ onUnmounted(() => {
               search();
             "
           >
-            Ver todos<ArrowUpRight :size="18" />
+            Limpar filtros
           </button>
         </div>
         <div class="discovery-tools">
@@ -1040,8 +1042,8 @@ onUnmounted(() => {
           <h3>
             {{
               onlySaved
-                ? "Seus próximos favoritos estão por aí."
-                : "Nenhum encontro por aqui. Ainda."
+                ? "Você ainda não salvou eventos."
+                : "Nenhum evento encontrado."
             }}
           </h3>
           <p>
@@ -1061,23 +1063,24 @@ onUnmounted(() => {
               search();
             "
           >
-            Ver todos os eventos<ArrowRight :size="16" />
+            Ver todos os eventos
           </button>
         </div>
         <div v-else class="event-grid">
           <EventCard
-            v-for="event in visibleEvents"
+            v-for="(event, index) in visibleEvents"
             :key="event.id"
             :event="event"
+            :featured="index === 0 && visibleEvents.length > 2"
             :saved="saved.includes(event.id)"
             @open="openEvent"
             @save="toggleSaved"
           />
         </div>
-        <div v-if="!loading" class="results-footer">
+        <div v-if="!loading && visibleEvents.length" class="results-footer">
           <span>{{
             onlySaved
-              ? `${visibleEvents.length} favoritos nesta página`
+              ? `${visibleEvents.length} ${plural(visibleEvents.length, "evento salvo", "eventos salvos")}`
               : `Mostrando ${events.length} de ${total} eventos`
           }}</span>
           <div v-if="lastPage > 1" class="pagination">
@@ -1098,39 +1101,26 @@ onUnmounted(() => {
               <ChevronRight />
             </button>
           </div>
-          <span class="result-note">Boas experiências. Entrada gratuita.</span>
         </div>
       </section>
       <section class="organizer-banner">
-        <div class="container organizer-inner">
-          <div>
-            <span class="eyebrow">SEU MOMENTO</span>
-            <h2>Toda boa ideia<br />merece uma <em>plateia.</em></h2>
-            <p>
-              Crie um evento, reúna sua comunidade e transforme<br
-                class="desktop-break"
-              />
-              planos em encontros inesquecíveis.
-            </p>
-            <button class="btn btn-lime" @click="newEvent">
-              Criar meu evento<ArrowUpRight :size="19" />
-            </button>
-          </div>
-          <span class="banner-art" aria-hidden="true">✳</span>
-          <div class="banner-note" aria-hidden="true">
-            FAÇA<br />ACONTECER<span>↗</span>
-          </div>
+        <div>
+          <h2>Vai organizar um encontro?</h2>
+          <p>
+            Publique o evento, acompanhe as inscrições e confirme a entrada das
+            pessoas pelo código do ingresso.
+          </p>
+          <button class="btn btn-light" @click="newEvent">
+            Criar meu evento
+          </button>
         </div>
       </section>
     </main>
     <main v-else-if="view === 'painel' && user" class="dashboard">
       <aside class="dashboard-sidebar">
         <a class="brand" href="#explorar" @click.prevent="navigate('explorar')"
-          ><span class="brand-icon"><Sparkles :size="18" /></span>conecta<span
-            class="brand-dot"
-            >.</span
-          ></a
-        ><span class="sidebar-caption">PAINEL DO ORGANIZADOR</span>
+          ><BrandMark />conecta</a
+        >
         <nav aria-label="Painel do organizador">
           <button
             :class="{ active: panelTab === 'overview' }"
@@ -1175,7 +1165,7 @@ onUnmounted(() => {
       <section class="dashboard-content">
         <div class="section-header">
           <div>
-            <span class="eyebrow">SEU ESPAÇO PARA FAZER ACONTECER</span>
+            
             <h1>
               {{
                 panelTab === "overview"
@@ -1185,34 +1175,26 @@ onUnmounted(() => {
                     : "Participantes"
               }}
             </h1>
-            <p>
-              Bem-vindo de volta, {{ user.name.split(" ")[0] }}! Veja o que está
-              acontecendo.
-            </p>
+            
           </div>
-          <button class="btn btn-purple" @click="newEvent">
+          <button class="btn btn-primary" @click="newEvent">
             <Plus :size="18" />Criar novo evento
           </button>
         </div>
-        <div v-if="panelTab === 'overview'" class="stats-grid">
+        <dl v-if="panelTab === 'overview'" class="stats">
           <div>
-            <span class="stat-icon violet"><CalendarDays :size="23" /></span
-            ><span>EVENTOS PUBLICADOS</span
-            ><strong>{{ String(stats.published).padStart(2, "0") }}</strong
-            ><small>Ideias que saíram do papel</small>
+            <dt>{{ plural(stats.published, "Evento publicado", "Eventos publicados") }}</dt>
+            <dd>{{ stats.published }}</dd>
           </div>
           <div>
-            <span class="stat-icon lime"><TicketIcon :size="23" /></span
-            ><span>INSCRIÇÕES TOTAIS</span
-            ><strong>{{ stats.registrations }}</strong
-            ><small>Pessoas com encontro marcado</small>
+            <dt>{{ plural(stats.registrations, "Inscrição", "Inscrições") }}</dt>
+            <dd>{{ stats.registrations }}</dd>
           </div>
           <div>
-            <span class="stat-icon blue"><TicketCheck :size="23" /></span
-            ><span>CHECK-INS</span><strong>{{ checkinTotal }}</strong
-            ><small>Conexões que aconteceram</small>
+            <dt>{{ plural(checkinTotal, "Entrada confirmada", "Entradas confirmadas") }}</dt>
+            <dd>{{ checkinTotal }}</dd>
           </div>
-        </div>
+        </dl>
         <div class="management-card">
           <div class="management-header">
             <h2>
@@ -1229,7 +1211,7 @@ onUnmounted(() => {
                   aria-label="Buscar meus eventos"
                   placeholder="Buscar evento..." /></label
               ><select v-model="panelStatus" aria-label="Filtrar por status">
-                <option value="all">Todos os status</option>
+                <option value="all">Todas as situações</option>
                 <option value="published">Publicados</option>
                 <option value="draft">Rascunhos</option>
                 <option value="cancelled">Cancelados</option>
@@ -1245,11 +1227,11 @@ onUnmounted(() => {
               {{
                 mine.length
                   ? "Nenhum evento corresponde à busca."
-                  : "Sua primeira ideia começa aqui."
+                  : "Você ainda não criou eventos."
               }}
             </h3>
-            <p>Crie, publique e acompanhe cada encontro em um só lugar.</p>
-            <button class="btn btn-purple" @click="newEvent">
+            <p>Crie um rascunho e publique quando estiver pronto.</p>
+            <button class="btn btn-primary" @click="newEvent">
               Criar evento<Plus :size="17" />
             </button>
           </div>
@@ -1257,11 +1239,11 @@ onUnmounted(() => {
             <table>
               <thead>
                 <tr>
-                  <th>EVENTO</th>
-                  <th>DATA</th>
-                  <th>STATUS</th>
-                  <th>INSCRIÇÕES</th>
-                  <th>AÇÕES</th>
+                  <th>Evento</th>
+                  <th>Data</th>
+                  <th>Situação</th>
+                  <th>Inscrições</th>
+                  <th>Ações</th>
                 </tr>
               </thead>
               <tbody>
@@ -1318,6 +1300,7 @@ onUnmounted(() => {
                       >
                         <Users :size="17" /></button
                       ><button
+                        v-if="event.status === 'published'"
                         class="icon-button"
                         :aria-label="`Compartilhar ${event.title}`"
                         @click="shareEvent(event)"
@@ -1334,24 +1317,22 @@ onUnmounted(() => {
       </section>
     </main>
     <main v-else class="container tickets-page">
-      <span class="eyebrow">EXPERIÊNCIAS COM SEU NOME</span>
-      <h1>Meus ingressos<span class="lime-dot">.</span></h1>
-      <p>O próximo encontro já tem lugar na sua agenda.</p>
+      
+      <h1>Meus ingressos</h1>
+      <p>Apresente o QR code na entrada do evento.</p>
       <div
         class="ticket-tabs"
-        role="tablist"
+        role="group"
         aria-label="Período dos ingressos"
       >
         <button
-          role="tab"
-          :aria-selected="ticketTab === 'upcoming'"
+          :aria-pressed="ticketTab === 'upcoming'"
           :class="{ active: ticketTab === 'upcoming' }"
           @click="ticketTab = 'upcoming'"
         >
           Próximos eventos</button
         ><button
-          role="tab"
-          :aria-selected="ticketTab === 'history'"
+          :aria-pressed="ticketTab === 'history'"
           :class="{ active: ticketTab === 'history' }"
           @click="ticketTab = 'history'"
         >
@@ -1366,13 +1347,13 @@ onUnmounted(() => {
         <h2>
           {{
             ticketTab === "upcoming"
-              ? "Sua agenda está aberta a possibilidades."
-              : "Suas histórias vão aparecer aqui."
+              ? "Você não tem ingressos."
+              : "Nenhum evento no histórico."
           }}
         </h2>
-        <p>Explore eventos e encontre uma experiência que combina com você.</p>
-        <button class="btn btn-purple" @click="explore">
-          Explorar eventos<ArrowUpRight :size="17" />
+        <p>Quando você se inscrever em um evento, o ingresso aparece aqui.</p>
+        <button class="btn btn-primary" @click="explore">
+          Explorar eventos
         </button>
       </div>
       <div v-else class="ticket-list">
@@ -1389,12 +1370,12 @@ onUnmounted(() => {
           <div class="ticket-info">
             <div class="ticket-meta">
               <span class="category-label">{{ item.event.category }}</span
-              ><span>REF: #{{ item.code.slice(0, 8).toUpperCase() }}</span>
+              ><span>nº {{ item.code.slice(0, 8).toUpperCase() }}</span>
             </div>
             <h2>{{ item.event.title }}</h2>
             <div class="ticket-facts">
               <div>
-                <small>DATA E HORA</small
+                <small>Data e hora</small
                 ><strong
                   >{{ date(item.event.starts_at) }}<br />{{
                     time(item.event.starts_at)
@@ -1402,7 +1383,7 @@ onUnmounted(() => {
                 >
               </div>
               <div>
-                <small>LOCALIZAÇÃO</small
+                <small>Local</small
                 ><strong>{{ item.event.location }}</strong
                 ><span>{{ item.event.city }}</span>
               </div>
@@ -1416,15 +1397,18 @@ onUnmounted(() => {
                 item.event.status === "cancelled"
                   ? "Evento cancelado"
                   : item.checked_in_at
-                    ? "Check-in realizado"
+                    ? "Entrada confirmada"
                     : "Inscrição confirmada"
               }}</span
             >
           </div>
           <div class="ticket-stub">
-            <TicketIcon :size="30" /><span>SEU PRÓXIMO<br />ENCONTRO</span
-            ><button class="btn btn-dark" @click="showTicket(item)">
-              Ver ingresso<ArrowUpRight :size="15" />
+            <div class="booking-date">
+              <strong>{{ dayOf(item.event.starts_at) }}</strong
+              ><span>{{ monthOf(item.event.starts_at) }}</span>
+            </div>
+            <button class="btn btn-ink" @click="showTicket(item)">
+              Ver ingresso
             </button>
           </div>
         </article>
@@ -1433,11 +1417,8 @@ onUnmounted(() => {
     <footer v-if="!auth && view !== 'painel'" class="footer">
       <div class="container footer-inner">
         <a class="brand" href="#explorar" @click.prevent="navigate('explorar')"
-          ><span class="brand-icon"><Sparkles :size="17" /></span>conecta<span
-            class="brand-dot"
-            >.</span
-          ></a
-        ><span>Feito para aproximar pessoas, ideias e lugares.</span>
+          ><BrandMark />conecta</a
+        ><span>Eventos gratuitos, inscrição simples.</span>
         <nav aria-label="Informações">
           <button @click="info = 'Sobre a Conecta'">Sobre</button
           ><button @click="info = 'Como funciona'">Ajuda</button
@@ -1468,30 +1449,28 @@ onUnmounted(() => {
         :disabled="busy"
       >
         <X :size="20" /></button
-      ><span class="eyebrow">TRANSFORME UMA IDEIA EM ENCONTRO</span>
+      >
       <h2>
-        {{ editingId ? "Ajuste os detalhes." : "Vamos fazer acontecer." }}
+        {{ editingId ? "Editar evento" : "Criar evento" }}
       </h2>
-      <p class="subtle">
-        Seu evento, sua comunidade. A organização fica mais simples por aqui.
-      </p>
+      
       <form @submit.prevent="saveEvent">
         <label
-          >NOME DO EVENTO<input
+          >Nome do evento<input
             v-model="form.title"
             required
             maxlength="160"
-            placeholder="Um nome que desperte curiosidade"
+            placeholder="Ex.: Oficina de fotografia"
         /></label>
         <div class="form-grid">
           <label
-            >CATEGORIA<select v-model="form.category">
+            >Categoria<select v-model="form.category">
               <option v-for="c in categories.slice(1)" :key="c">
                 {{ c }}
               </option>
             </select></label
           ><label
-            >CAPACIDADE<input
+            >Capacidade<input
               v-model.number="form.capacity"
               type="number"
               min="1"
@@ -1500,45 +1479,45 @@ onUnmounted(() => {
           /></label>
         </div>
         <label
-          >SOBRE O EVENTO<textarea
+          >Sobre o evento<textarea
             v-model="form.description"
             required
             minlength="30"
             maxlength="10000"
             rows="4"
-            placeholder="Conte o que as pessoas vão viver. Mínimo de 30 caracteres."
+            placeholder="O que vai acontecer, para quem é e o que levar. Mínimo de 30 caracteres."
           ></textarea>
         </label>
         <div class="form-grid">
           <label
-            >CIDADE<input
+            >Cidade<input
               v-model="form.city"
               required
               maxlength="100"
               placeholder="São Paulo" /></label
           ><label
-            >LOCAL E ENDEREÇO<input
+            >Local e endereço<input
               v-model="form.location"
               required
               maxlength="255"
               placeholder="Nome do espaço e endereço" /></label
           ><label
-            >COMEÇA EM<input
+            >Começa em<input
               v-model="form.starts_at"
               type="datetime-local"
               required /></label
           ><label
-            >TERMINA EM<input
+            >Termina em<input
               v-model="form.ends_at"
               type="datetime-local"
               required
           /></label>
         </div>
         <p class="field-help">
-          Os horários seguem o fuso do seu dispositivo e são salvos em UTC.
+          Use o horário da sua região.
         </p>
         <label
-          >VISIBILIDADE<select v-model="form.status">
+          >Visibilidade<select v-model="form.status">
             <option value="draft">Rascunho — somente você vê</option>
             <option value="published">
               Publicado — aberto para inscrições
@@ -1552,10 +1531,10 @@ onUnmounted(() => {
         <p v-if="modalError" class="form-error" role="alert">
           {{ modalError }}
         </p>
-        <button class="btn btn-purple full" type="submit" :disabled="busy">
+        <button class="btn btn-primary full" type="submit" :disabled="busy">
           <LoaderCircle v-if="busy" class="spin" :size="18" />{{
             editingId ? "Salvar alterações" : "Criar evento"
-          }}<ArrowUpRight :size="17" />
+          }}
         </button></form
     ></DialogSurface>
     <DialogSurface
@@ -1571,20 +1550,21 @@ onUnmounted(() => {
         :disabled="busy"
       >
         <X :size="20" /></button
-      ><span class="eyebrow">CADA PESSOA CONTA</span>
+      >
       <h2>{{ manage.title }}</h2>
       <p class="subtle">
-        {{ attendees.length }} inscritos ·
-        {{ attendees.filter((t) => t.checked_in_at).length }} check-ins
-        confirmados
+        {{ attendees.length }}
+        {{ plural(attendees.length, "pessoa inscrita", "pessoas inscritas") }},
+        {{ attendees.filter((t) => t.checked_in_at).length }} com entrada
+        confirmada
       </p>
       <form class="checkin-form" @submit.prevent="checkin">
         <label
-          >CÓDIGO DO INGRESSO<input
+          >Código do ingresso<input
             v-model="checkCode"
             required
-            placeholder="Cole o código UUID do ingresso" /></label
-        ><button class="btn btn-purple" :disabled="busy" type="submit">
+            placeholder="Cole o código do ingresso" /></label
+        ><button class="btn btn-primary" :disabled="busy" type="submit">
           <Check :size="18" />Confirmar entrada
         </button>
       </form>
@@ -1628,7 +1608,7 @@ onUnmounted(() => {
           :disabled="busy"
         >
           <X :size="20" /></button
-        ><span class="eyebrow">SEU LUGAR ESTÁ GARANTIDO</span>
+        >
         <h2>{{ ticket.event.title }}</h2>
         <p>
           {{ date(ticket.event.starts_at) }} ·
@@ -1648,9 +1628,9 @@ onUnmounted(() => {
             width="240"
             height="240"
           />
-          <p class="subtle">Apresente este código no check-in.</p>
+          <p class="subtle">Apresente este código na entrada.</p>
           <span class="status published">{{
-            ticket.checked_in_at ? "Check-in realizado" : "Inscrição confirmada"
+            ticket.checked_in_at ? "Entrada confirmada" : "Inscrição confirmada"
           }}</span></template
         >
         <div class="ticket-code">
@@ -1682,7 +1662,7 @@ onUnmounted(() => {
     <DialogSurface v-else-if="info" :label="info" @close="info = null"
       ><button class="close-button" @click="info = null" aria-label="Fechar">
         <X :size="20" /></button
-      ><span class="eyebrow">FEITO PARA APROXIMAR</span>
+      >
       <h2>{{ info }}</h2>
       <template v-if="info === 'Como funciona'"
         ><p class="info-copy">
@@ -1707,9 +1687,7 @@ onUnmounted(() => {
         </p></template
       >
       <p v-else class="info-copy">
-        Conecta é uma plataforma de eventos criada para aproximar pessoas,
-        ideias e lugares. Descubra encontros da sua comunidade ou dê vida à sua
-        própria ideia — com eventos gratuitos e inscrições simples.
+        A Conecta reúne eventos gratuitos. Você encontra um evento, se inscreve e recebe o ingresso com QR code. Também pode criar seus próprios eventos e controlar as inscrições.
       </p></DialogSurface
     >
   </div>

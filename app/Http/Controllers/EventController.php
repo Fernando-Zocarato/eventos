@@ -6,10 +6,11 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 class EventController extends Controller {
  public function index(Request $request) {
-  $data=$request->validate(['q'=>'nullable|string|max:100','category'=>'nullable|string|max:40','city'=>'nullable|string|max:100','page'=>'nullable|integer|min:1']);
+  $data=$request->validate(['q'=>'nullable|string|max:100','category'=>'nullable|string|max:40','city'=>'nullable|string|max:100','page'=>'nullable|integer|min:1','ids'=>['nullable','string','max:4000','regex:/^\d+(,\d+)*$/']]);
   return Event::with('user:id,name')->withCount('registrations')->where('status','published')->where('starts_at','>',now())
    ->when($data['q']??null,fn($q,$term)=>$q->where(fn($q)=>$q->where('title','like',"%{$term}%")->orWhere('description','like',"%{$term}%")))
    ->when($data['category']??null,fn($q,$v)=>$q->where('category',$v))
+   ->when($data['ids']??null,fn($q,$v)=>$q->whereIn('id',array_map('intval',explode(',',$v))))
    ->when($data['city']??null,fn($q,$v)=>$q->where('city','like',"%{$v}%"))->orderBy('starts_at')->paginate(12);
  }
  public function show(Request $request,Event $event) {

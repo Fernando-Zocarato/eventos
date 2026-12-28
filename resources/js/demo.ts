@@ -215,7 +215,8 @@ export async function demoApi<T>(
     } else if (route === "events" && method === "GET") {
         const q = (params.get("q") ?? "").toLowerCase(),
             city = params.get("city"),
-            category = params.get("category");
+            category = params.get("category"),
+            ids = params.get("ids")?.split(",").map(Number);
         const filtered = state.events
             .filter(
                 (e) =>
@@ -226,7 +227,8 @@ export async function demoApi<T>(
                             .toLowerCase()
                             .includes(q)) &&
                     (!city || e.city === city) &&
-                    (!category || e.category === category),
+                    (!category || e.category === category) &&
+                    (!ids || ids.includes(e.id)),
             )
             .sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at));
         const page = Number(params.get("page") ?? 1);

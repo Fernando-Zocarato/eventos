@@ -1,6 +1,6 @@
 {
   // Publica somente a demonstração estática (dist/) na Cloudflare.
-  "name": "conecta-eventos",
+  "name": "conecta",
   "compatibility_date": "2026-12-01",
   "assets": { "directory": "./dist" },
   "workers_dev": true,

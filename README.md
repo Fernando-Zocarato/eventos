@@ -37,7 +37,7 @@ Build estático:
 npm run build:demo
 ```
 
-Para publicar no Cloudflare Pages, entre uma vez com `npx wrangler@4 login` e use `npm run deploy:demo`.
+Para publicar na Cloudflare, entre uma vez com `npx wrangler@4 login` e use `npm run deploy:demo`.
 
 A pasta `dist/` pode ser publicada como site estático, com `index.html` na raiz. Esse build serve para demonstração visual, não para inscrições reais.
 

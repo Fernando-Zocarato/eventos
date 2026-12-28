@@ -8,7 +8,7 @@
     "typecheck": "vue-tsc --noEmit",
     "dev:demo": "vite --mode demo --host 0.0.0.0",
     "build:demo": "vue-tsc --noEmit && vite build --mode demo",
-    "deploy:demo": "npm run build:demo && npx wrangler@4 pages deploy --branch main",
+    "deploy:demo": "npm run build:demo && npx wrangler@4 deploy",
     "preview": "vite preview --host 0.0.0.0"
   },
   "engines": {
